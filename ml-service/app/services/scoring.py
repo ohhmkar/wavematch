@@ -211,17 +211,23 @@ def score_candidates(
     Implements Rocchio-style feedback shifting and diversity injection.
     """
     # ─── 1. Rocchio-style Feedback & Centroid Pulling ───
-    base_seed_vec = features_to_vector(seed_features)
+    # Keep the untouched seed vector for explanations; mutate a copy for scoring.
+    original_seed_vec = features_to_vector(seed_features)
+    base_seed_vec = original_seed_vec.copy()
     weights = get_weights()
 
-    # Blend with Mood/Activity Centroids
-    blend_factor = 0.4
+    # Blend with Mood/Activity Centroids — once, against the average of whatever
+    # applies. Blending mood then activity sequentially compounds (0.4 then 0.4),
+    # burying the original seed to ~0.36 weight when both are set.
+    centroids = []
     if mood and mood.lower() in MOOD_CENTROIDS:
-        centroid = MOOD_CENTROIDS[mood.lower()]
-        base_seed_vec = (base_seed_vec * (1.0 - blend_factor)) + (centroid * blend_factor)
+        centroids.append(MOOD_CENTROIDS[mood.lower()])
     if activity_mode and activity_mode.lower() in ACTIVITY_CENTROIDS:
-        centroid = ACTIVITY_CENTROIDS[activity_mode.lower()]
-        base_seed_vec = (base_seed_vec * (1.0 - blend_factor)) + (centroid * blend_factor)
+        centroids.append(ACTIVITY_CENTROIDS[activity_mode.lower()])
+    if centroids:
+        blend_factor = 0.4
+        target = np.mean(centroids, axis=0)
+        base_seed_vec = (base_seed_vec * (1.0 - blend_factor)) + (target * blend_factor)
 
     skipped_ids = set()
     liked_ids = set()
@@ -318,8 +324,8 @@ def score_candidates(
     # ─── 4. Build Response ───
     results: list[ScoredTrack] = []
     for score, candidate, cand_vec in final:
-        # Pass the BASE seed vector for explanations so it makes sense relative to the original song
-        explanation = generate_explanation(base_seed_vec, cand_vec, weights, candidate, seed_genre)
+        # Explain relative to the ORIGINAL song, not the mood/activity-blended vector.
+        explanation = generate_explanation(original_seed_vec, cand_vec, weights, candidate, seed_genre)
         results.append(ScoredTrack(
             id=candidate.id,
             title=candidate.title,
